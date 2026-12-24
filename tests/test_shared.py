@@ -43,3 +43,8 @@ def test_multipart_message_json_roundtrip_and_model_lookup():
     assert isinstance(restored.parts[2], TextPart)
     assert find_supported_chat_model(DEFAULT_CHAT_MODEL_ID) is not None
     assert find_supported_chat_model("nonexistent-model") is None
+
+
+def test_plan_mode_string_value_excludes_mutating_tools():
+    plan = get_tool_contracts("PLAN")
+    assert set(plan.keys()) == {"readFile", "listDirectory", "glob", "grep"}
