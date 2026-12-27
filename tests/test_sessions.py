@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from nightcode.db.engine import get_db
 from nightcode.db.models import Base
 from nightcode.server.app import app
-from nightcode.server.dependencies import get_current_user_id
+from nightcode.server.dependencies import get_current_user_id, require_credits_balance
 
 
 @pytest.fixture
@@ -26,6 +26,7 @@ async def client():
 
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[get_current_user_id] = override_user
+    app.dependency_overrides[require_credits_balance] = lambda: 1000
 
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as ac:

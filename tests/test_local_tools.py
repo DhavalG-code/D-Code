@@ -1,3 +1,4 @@
+import asyncio
 import sys
 import pytest
 from nightcode.cli.local_tools import MAX_FILE_SIZE, execute_local_tool
@@ -66,3 +67,20 @@ async def test_bash_timeout_kills_hanging_command(tmp_path):
     res = await execute_local_tool("bash", {"command": cmd, "timeout_ms": 200}, Mode.BUILD, cwd=tmp_path)
     assert res["exitCode"] == -1
     assert "timed out" in res["stderr"].lower()
+
+
+async def test_cancelled_bash_kills_the_whole_process_tree(tmp_path):
+    (tmp_path / "child.py").write_text(
+        "import pathlib, time\npathlib.Path('started').touch()\ntime.sleep(3)\npathlib.Path('survived').touch()\n",
+        encoding="utf-8",
+    )
+    task = asyncio.create_task(
+        execute_local_tool("bash", {"command": f'"{sys.executable}" child.py'}, Mode.BUILD, cwd=tmp_path)
+    )
+    while not (tmp_path / "started").exists():
+        await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await asyncio.sleep(3.5)
+    assert not (tmp_path / "survived").exists()

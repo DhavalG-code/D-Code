@@ -3,7 +3,7 @@ from collections.abc import AsyncIterator
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from nightcode.db.models import Base
 
-DATABASE_URL = os.getenv("DATABASE_URL", "sqlite+aiosqlite:///./nightcode.db")
+DATABASE_URL = os.getenv("DATABASE_URL") or "sqlite+aiosqlite:///./nightcode.db"
 
 engine = create_async_engine(DATABASE_URL, future = True)
 

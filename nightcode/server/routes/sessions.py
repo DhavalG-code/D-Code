@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from nightcode.db.engine import get_db
 from nightcode.db.models import SessionRecord
-from nightcode.server.dependencies import get_current_user_id
+from nightcode.server.dependencies import get_current_user_id, require_credits_balance
 
 router = APIRouter(prefix = "/sessions", tags = ["sessions"] )
 class CreateSessionRequest(BaseModel):
@@ -47,6 +47,7 @@ async def get_session(
 async def create_session(
     body: CreateSessionRequest,
     user_id: str = Depends(get_current_user_id),
+    _balance: int = Depends(require_credits_balance),
     db: AsyncSession = Depends(get_db),
 ):
     record = SessionRecord(user_id=user_id, title=body.title[:256], messages=[])

@@ -2,6 +2,8 @@ import asyncio
 import fnmatch
 import os
 import re
+import signal
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +35,24 @@ def truncate(value: str, limit: int) -> str:
 
 def _should_skip(rel_parts: tuple[str, ...]) -> bool:
     return any(part in IGNORED_DIRS or part.startswith(".") for part in rel_parts)
+
+async def _kill_process_tree(proc: asyncio.subprocess.Process) -> None:
+    """proc.kill() only kills the shell; the command it started would keep running."""
+    if proc.returncode is not None:
+        return
+    if os.name == "nt":
+        killer = await asyncio.create_subprocess_exec(
+            "taskkill", "/T", "/F", "/PID", str(proc.pid),
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        await killer.wait()
+    else:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    await proc.wait()
+
 
 async def execute_local_tool(
     tool_name: str,
@@ -141,17 +161,20 @@ async def execute_local_tool(
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             env={**os.environ, "TERM": "dumb"},
+            start_new_session=os.name != "nt",
         )
         try:
             stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=timeout_sec)
         except asyncio.TimeoutError:
-            proc.kill()
-            await proc.wait()
+            await _kill_process_tree(proc)
             return {
                 "stdout": "",
                 "stderr": f"Command timed out after {int(timeout_sec * 1000)}ms",
                 "exitCode": -1,
             }
+        except asyncio.CancelledError:
+            await asyncio.shield(_kill_process_tree(proc))
+            raise
         return {
             "stdout": truncate(stdout_b.decode("utf-8", errors="replace"), MAX_OUTPUT),
             "stderr": truncate(stderr_b.decode("utf-8", errors="replace"), MAX_OUTPUT),
