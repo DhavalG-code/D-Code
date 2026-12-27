@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
-from nightcode.shared.models import DEFAULT_CHAT_MODEL_ID, find_supported_chat_model
-from nightcode.shared.schemas import (
+from decode.shared.models import DEFAULT_CHAT_MODEL_ID, find_supported_chat_model
+from decode.shared.schemas import (
     ChatMessage, EditFileInput, Mode, ReasoningPart, TextPart, ToolPart,
     get_tool_contracts, to_llm_tool_definitions,
 )

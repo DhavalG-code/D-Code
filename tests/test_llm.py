@@ -2,10 +2,10 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from nightcode.server.lib import llm
-from nightcode.shared.models import find_supported_chat_model
-from nightcode.shared.schemas import ChatMessage, MessageMetadata, Mode, ReasoningPart, TextPart, ToolPart
-from nightcode.shared.stream import apply_stream_event
+from decode.server.lib import llm
+from decode.shared.models import find_supported_chat_model
+from decode.shared.schemas import ChatMessage, MessageMetadata, Mode, ReasoningPart, TextPart, ToolPart
+from decode.shared.stream import apply_stream_event
 
 OPUS = "claude-opus-4-6"
 
