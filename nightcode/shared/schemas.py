@@ -118,6 +118,8 @@ class TextPart(BaseModel):
 class ReasoningPart(BaseModel):
     type: Literal["reasoning"] = "reasoning"
     text: str
+    # Anthropic signs thinking blocks and requires them back unchanged on tool rounds.
+    signature: str | None = None
 
 
 class ToolPart(BaseModel):
