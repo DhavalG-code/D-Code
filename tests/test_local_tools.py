@@ -1,8 +1,8 @@
 import asyncio
 import sys
 import pytest
-from nightcode.cli.local_tools import MAX_FILE_SIZE, execute_local_tool
-from nightcode.shared.schemas import Mode
+from decode.cli.local_tools import MAX_FILE_SIZE, execute_local_tool
+from decode.shared.schemas import Mode
 
 
 async def test_path_sandbox_blocks_traversal_and_prefix_collision(tmp_path):

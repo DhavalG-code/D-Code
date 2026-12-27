@@ -3,12 +3,12 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from nightcode.db.engine import get_db
-from nightcode.db.models import Base
-from nightcode.server.app import app
-from nightcode.server.dependencies import get_current_user_id, require_credits_balance
-from nightcode.server.lib.billing import get_available_credits_balance, record_ledger_event
-from nightcode.server.lib.credits import calculate_credits_for_usage
+from decode.db.engine import get_db
+from decode.db.models import Base
+from decode.server.app import app
+from decode.server.dependencies import get_current_user_id, require_credits_balance
+from decode.server.lib.billing import get_available_credits_balance, record_ledger_event
+from decode.server.lib.credits import calculate_credits_for_usage
 
 
 def test_decimal_credit_math_avoids_float_overcharge():
@@ -69,7 +69,7 @@ async def test_billing_routes_grant_and_balance():
 
 
 async def test_chat_is_gated_and_bills_every_tool_round(monkeypatch):
-    from nightcode.server.lib import llm as llm_lib
+    from decode.server.lib import llm as llm_lib
 
     eng = create_async_engine("sqlite+aiosqlite:///:memory:", future=True)
     SL = async_sessionmaker(eng, expire_on_commit=False, class_=AsyncSession)

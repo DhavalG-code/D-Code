@@ -3,10 +3,10 @@ import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from nightcode.cli.oauth import encode_state, generate_pkce_pair, to_base64url
-from nightcode.db.engine import get_db
-from nightcode.db.models import Base
-from nightcode.server.app import app
+from decode.cli.oauth import encode_state, generate_pkce_pair, to_base64url
+from decode.db.engine import get_db
+from decode.db.models import Base
+from decode.server.app import app
 
 
 @pytest.fixture
@@ -40,7 +40,7 @@ async def test_full_pkce_flow_and_single_use_code(auth_client):
     redirect_uri = "http://test/auth/callback"
 
     r_app = await auth_client.post("/auth/oauth/approve", data={
-        "username": "alice", "client_id": "nightcode-cli",
+        "username": "alice", "client_id": "decode-cli",
         "redirect_uri": redirect_uri, "state": state, "code_challenge": challenge,
     }, follow_redirects=False)
     assert r_app.status_code == 302
@@ -54,7 +54,7 @@ async def test_full_pkce_flow_and_single_use_code(auth_client):
     # Exchange valid verifier -> Bearer token
     r_tok = await auth_client.post("/auth/oauth/token", data={
         "grant_type": "authorization_code", "code": code,
-        "redirect_uri": redirect_uri, "client_id": "nightcode-cli", "code_verifier": verifier,
+        "redirect_uri": redirect_uri, "client_id": "decode-cli", "code_verifier": verifier,
     })
     assert r_tok.status_code == 200
     token = r_tok.json()["access_token"]
@@ -66,7 +66,7 @@ async def test_full_pkce_flow_and_single_use_code(auth_client):
     # Replaying the exact same auth code MUST fail!
     r_replay = await auth_client.post("/auth/oauth/token", data={
         "grant_type": "authorization_code", "code": code,
-        "redirect_uri": redirect_uri, "client_id": "nightcode-cli", "code_verifier": verifier,
+        "redirect_uri": redirect_uri, "client_id": "decode-cli", "code_verifier": verifier,
     })
     assert r_replay.status_code == 400
 
@@ -75,14 +75,14 @@ async def test_tampered_verifier_and_bad_callback_port_rejected(auth_client):
     verifier, challenge = generate_pkce_pair()
     state = encode_state(54321, "n2")
     r_app = await auth_client.post("/auth/oauth/approve", data={
-        "username": "alice", "client_id": "nightcode-cli",
+        "username": "alice", "client_id": "decode-cli",
         "redirect_uri": "http://test/auth/callback", "state": state, "code_challenge": challenge,
     }, follow_redirects=False)
     code = urllib.parse.parse_qs(urllib.parse.urlparse(r_app.headers["location"]).query)["code"][0]
 
     r_bad = await auth_client.post("/auth/oauth/token", data={
         "grant_type": "authorization_code", "code": code,
-        "redirect_uri": "http://test/auth/callback", "client_id": "nightcode-cli",
+        "redirect_uri": "http://test/auth/callback", "client_id": "decode-cli",
         "code_verifier": verifier + "TAMPERED",
     })
     assert r_bad.status_code == 400
@@ -93,7 +93,7 @@ async def test_tampered_verifier_and_bad_callback_port_rejected(auth_client):
 
 async def test_consent_page_escapes_input_and_rejects_foreign_redirects(auth_client):
     params = {
-        "client_id": "nightcode-cli", "redirect_uri": "http://test/auth/callback",
+        "client_id": "decode-cli", "redirect_uri": "http://test/auth/callback",
         "state": '"><script>alert(1)</script>', "code_challenge": "x",
     }
     page = await auth_client.get("/auth/oauth/authorize", params=params)

@@ -1,8 +1,8 @@
-from nightcode.cli.tui.app import NightCodeApp
-from nightcode.cli.tui.keyboard import KeyboardLayerStack
-from nightcode.cli.tui.mentions import find_active_mention, get_mention_candidates
-from nightcode.cli.tui.widgets import group_consecutive_parts
-from nightcode.shared.schemas import Mode, ReasoningPart, TextPart, ToolPart
+from decode.cli.tui.app import DecodeApp
+from decode.cli.tui.keyboard import KeyboardLayerStack
+from decode.cli.tui.mentions import find_active_mention, get_mention_candidates
+from decode.cli.tui.widgets import group_consecutive_parts
+from decode.shared.schemas import Mode, ReasoningPart, TextPart, ToolPart
 
 
 def test_keyboard_layer_stack_unwinds_lifo():
@@ -41,7 +41,7 @@ def test_group_consecutive_parts():
 
 
 async def test_textual_app_tab_toggles_mode(tmp_path):
-    app = NightCodeApp(cwd=tmp_path)
+    app = DecodeApp(cwd=tmp_path)
     async with app.run_test() as pilot:
         assert app.mode == Mode.BUILD
         await pilot.press("tab")
@@ -67,7 +67,7 @@ class FakeApi:
 
 
 async def test_command_popup_dialog_and_theme(tmp_path):
-    app = NightCodeApp(cwd=tmp_path)
+    app = DecodeApp(cwd=tmp_path)
     async with app.run_test() as pilot:
         await pilot.press("/", "t", "h", "e")
         assert not app.keys.is_top_layer("base")
@@ -91,7 +91,7 @@ async def test_command_popup_dialog_and_theme(tmp_path):
 async def test_mention_tab_completes_instead_of_toggling_mode(tmp_path):
     (tmp_path / "pkg").mkdir()
     (tmp_path / "pkg" / "local_tools.py").write_text("", encoding="utf-8")
-    app = NightCodeApp(cwd=tmp_path)
+    app = DecodeApp(cwd=tmp_path)
     async with app.run_test() as pilot:
         await pilot.press(*"see @local")
         await app.workers.wait_for_complete()
@@ -102,7 +102,7 @@ async def test_mention_tab_completes_instead_of_toggling_mode(tmp_path):
 
 
 async def test_sessions_dialog_renders_untrusted_markup(tmp_path):
-    app = NightCodeApp(cwd=tmp_path)
+    app = DecodeApp(cwd=tmp_path)
     app.api = FakeApi()
     async with app.run_test() as pilot:
         await pilot.press(*"/sessions", "enter")
@@ -116,7 +116,7 @@ async def test_sessions_dialog_renders_untrusted_markup(tmp_path):
 
 
 async def test_prompt_is_restored_when_the_server_is_unreachable(tmp_path):
-    app = NightCodeApp(api_url="http://127.0.0.1:9", cwd=tmp_path)
+    app = DecodeApp(api_url="http://127.0.0.1:9", cwd=tmp_path)
     async with app.run_test() as pilot:
         await pilot.press(*"hello", "enter")
         await app.workers.wait_for_complete()

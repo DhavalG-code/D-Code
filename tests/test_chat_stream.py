@@ -3,11 +3,11 @@ import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from nightcode.db.engine import get_db
-from nightcode.db.models import Base
-from nightcode.server.app import app
-from nightcode.server.dependencies import get_current_user_id, require_credits_balance
-from nightcode.server.lib import llm as llm_lib
+from decode.db.engine import get_db
+from decode.db.models import Base
+from decode.server.app import app
+from decode.server.dependencies import get_current_user_id, require_credits_balance
+from decode.server.lib import llm as llm_lib
 
 
 def parse_sse(text: str) -> list[dict]:
