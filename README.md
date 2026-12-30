@@ -24,7 +24,7 @@ It reads your code, edits files, runs commands and checks its own work, using Cl
 ## Features
 
 - **Works on your files.** Seven built-in tools read, search, edit and run code in the current project.
-- **PLAN and BUILD modes.** PLAN is read-only. BUILD can change files and run commands. Press `Tab` to switch.
+- **PLAN and BUILD modes.** PLAN is read-only. BUILD can change files and run commands, prompting for approval (with a diff or command preview) before any edit or shell command. Press `Tab` to switch.
 - **Fixes its own mistakes.** Tool errors go back to the model, which can try again for up to 15 rounds per prompt.
 - **Streams live.** Text, reasoning and tool calls appear as they happen. Press `Esc` to stop.
 - **Your choice of model.** Switch between Anthropic, OpenAI and Groq models mid-conversation.
@@ -206,6 +206,7 @@ Each model call is billed as it finishes. A turn is saved once no tool calls are
 decode/
 ├── cli/            Terminal client
 │   ├── tui/        Textual app, menus, themes and keyboard handling
+│   ├── approvals.py     Approval gate and diff previews for mutating tools
 │   ├── chat_client.py   Streaming and the tool loop
 │   ├── local_tools.py   The seven tools
 │   └── oauth.py    Browser sign-in
@@ -233,7 +234,7 @@ Chat, session and balance requests need a bearer token. Creating a session or ch
 
 ## Security
 
-**In BUILD mode, Decode edits files and runs shell commands without asking first.** Use it on projects under version control, and use PLAN mode when you only want advice.
+**In BUILD mode, Decode asks for approval before editing files or running shell commands**, showing a diff or command preview with **Deny** selected by default (you can choose *Deny*, *Allow once*, or *Always allow this* for the session). Still use it on projects under version control, and use PLAN mode when you only want advice.
 
 - File tools can't leave the project folder. Shell commands can.
 - File contents the agent reads are sent to the model provider you chose.

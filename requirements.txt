@@ -1,6 +1,0 @@
-fastapi
-pydantic
-pytest
-sqlalchemy
-sqlalchemy[asyncio]
-httpx
