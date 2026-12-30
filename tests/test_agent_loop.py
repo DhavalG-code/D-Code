@@ -117,3 +117,95 @@ async def test_abort_and_resubmit_leave_a_clean_state(asgi_client, tmp_path, mon
     assert first.done() and ctrl.status == "idle" and ctrl.error is None
     assert ctrl.messages[1].parts[0].error_text == "Cancelled"
     assert ctrl.messages[-1].parts[0].text == "second answer"
+
+
+async def _controller(client, cwd):
+    api = SessionApiClient("http://test", lambda: None, http_client=client)
+    session = await api.create_session("Interrupted")
+    ctrl = ChatController(
+        api_url="http://test", session_id=session["id"], initial_messages=[],
+        get_token=lambda: None, cwd=cwd, http_client=client,
+    )
+    return api, ctrl
+
+
+def _record_history(monkeypatch, first_turn):
+    """Fake LLM: runs `first_turn` for the prompt "first", then notes what it is sent for "second"."""
+    seen = []
+
+    async def fake_llm(*, messages, **_kw):
+        prompts = [m.parts[0].text for m in messages if m.role == "user"]
+        if prompts[-1] == "first":
+            async for event in first_turn(messages):
+                yield event
+        else:
+            seen.extend(messages)
+            yield {"type": "text-delta", "delta": "ok"}
+
+    monkeypatch.setattr(llm_lib, "stream_llm_turn", fake_llm)
+    return seen
+
+
+async def test_stopped_turn_is_remembered(asgi_client, tmp_path, monkeypatch):
+    started = asyncio.Event()
+    real_tool = chat_client.execute_local_tool
+
+    async def tool(name, *args, **kw):
+        if name == "bash":
+            started.set()
+            await asyncio.sleep(30)
+        return await real_tool(name, *args, **kw)
+
+    async def first_turn(_messages):
+        yield {"type": "tool-call", "tool_call_id": "c1", "tool_name": "writeFile", "input": {"path": "a.txt", "content": "hi"}}
+        yield {"type": "tool-call", "tool_call_id": "c2", "tool_name": "bash", "input": {"command": "x"}}
+
+    seen = _record_history(monkeypatch, first_turn)
+    monkeypatch.setattr(chat_client, "execute_local_tool", tool)
+    api, ctrl = await _controller(asgi_client, tmp_path)
+    ctrl.submit(user_text="first", mode=Mode.BUILD, model="claude-opus-4-6")
+    await asyncio.wait_for(started.wait(), 5)
+    await ctrl.close()  # what happens on quit
+
+    saved = (await api.get_session(ctrl.session_id))["messages"]
+    assert [p["state"] for p in saved[1]["parts"]] == ["output-available", "output-error"]
+
+    await ctrl.submit(user_text="second", mode=Mode.BUILD, model="claude-opus-4-6")
+    assert [m.role for m in seen] == ["user", "assistant", "user"]
+    assert seen[1].parts[0].output["path"] == "a.txt" and seen[1].parts[1].error_text == "Cancelled"
+
+
+async def test_turn_that_hits_the_round_limit_is_remembered(asgi_client, tmp_path, monkeypatch):
+    async def first_turn(messages):
+        yield {"type": "tool-call", "tool_call_id": f"c{len(messages)}", "tool_name": "glob", "input": {"pattern": "*"}}
+
+    seen = _record_history(monkeypatch, first_turn)
+    monkeypatch.setattr(chat_client, "MAX_TOOL_ROUNDS", 2)
+    _, ctrl = await _controller(asgi_client, tmp_path)
+    await ctrl.submit(user_text="first", mode=Mode.BUILD, model="claude-opus-4-6")
+    assert "maximum" in ctrl.error
+    await ctrl.submit(user_text="second", mode=Mode.BUILD, model="claude-opus-4-6")
+    assert [m.role for m in seen] == ["user", "assistant", "assistant", "user"]
+
+
+async def test_failed_turn_is_sent_later_if_it_could_not_be_saved(asgi_client, tmp_path, monkeypatch):
+    async def first_turn(_messages):
+        yield {"type": "text-delta", "delta": "partial"}
+        raise RuntimeError("provider down")
+
+    seen = _record_history(monkeypatch, first_turn)
+    api, ctrl = await _controller(asgi_client, tmp_path)
+
+    async def offline(*_a, **_kw):
+        raise httpx.ConnectError("offline")
+
+    with monkeypatch.context() as m:
+        m.setattr(asgi_client, "post", offline)
+        await ctrl.submit(user_text="first", mode=Mode.PLAN, model="claude-opus-4-6")
+    assert ctrl.error == "provider down"
+    assert (await api.get_session(ctrl.session_id))["messages"] == []
+
+    await ctrl.submit(user_text="second", mode=Mode.BUILD, model="claude-opus-4-6")
+    assert [m.parts[0].text for m in seen] == ["first", "partial", "second"]
+    saved = (await api.get_session(ctrl.session_id))["messages"]
+    assert [m["metadata"]["mode"] for m in saved] == ["PLAN", "PLAN", "BUILD", "BUILD"]

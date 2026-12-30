@@ -90,3 +90,18 @@ async def test_pending_tool_defers_save_and_round2_merges(client, monkeypatch):
     saved = (await client.get(f"/sessions/{sid}")).json()["messages"]
     assert [m["id"] for m in saved][:2] == ["u1", a1_id]
     assert len(saved) == 3
+
+
+async def test_saving_a_turn_checks_owner_and_tool_results(client):
+    sid = (await client.post("/sessions", json={"title": "Save"})).json()["id"]
+    pending = {"type": "tool", "tool_call_id": "c1", "tool_name": "glob", "input": {}, "state": "input-available"}
+    body = {"messages": [{"id": "a1", "role": "assistant", "parts": [pending]}]}
+    assert (await client.post(f"/sessions/{sid}/messages", json=body)).status_code == 422
+
+    body["messages"][0]["parts"] = [{"type": "text", "text": "partial"}]
+    app.dependency_overrides[get_current_user_id] = lambda: "someone-else"
+    assert (await client.post(f"/sessions/{sid}/messages", json=body)).status_code == 404
+    app.dependency_overrides[get_current_user_id] = lambda: "dev-user"
+    for _ in range(2):  # saving twice must not duplicate the message
+        assert (await client.post(f"/sessions/{sid}/messages", json=body)).status_code == 204
+    assert len((await client.get(f"/sessions/{sid}")).json()["messages"]) == 1

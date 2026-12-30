@@ -16,14 +16,14 @@ def build_system_prompt(mode: Mode) -> str:
             "## Mode: PLAN\n"
             "You are in planning mode. Analyze, research, and propose solutions — do NOT modify files.\n"
             "- Available tools: readFile, listDirectory, glob, grep.\n"
-            "- Rules: (1) Be decisive with glob/grep first. (2) Never re-read files. (3) Batch parallel tool calls."
+            "- Rules: (1) Be decisive with glob/grep first. (2) Never re-read content you already have; use offset to continue a long file. (3) Batch parallel tool calls."
         )
     else:
         parts.append(
             "## Mode: BUILD\n"
             "You are in build mode. Implement changes directly and verify them.\n"
             "- Available tools: readFile, listDirectory, glob, grep, writeFile, editFile, bash.\n"
-            "- Rules: (1) Be decisive. (2) Never re-read files. (3) Batch parallel tool calls. (4) Prefer editFile for small edits."
+            "- Rules: (1) Be decisive. (2) Never re-read content you already have; use offset to continue a long file. (3) Batch parallel tool calls. (4) Prefer editFile for small edits."
         )
 
     return "\n\n".join(parts)

@@ -84,3 +84,73 @@ async def test_cancelled_bash_kills_the_whole_process_tree(tmp_path):
         await task
     await asyncio.sleep(3.5)
     assert not (tmp_path / "survived").exists()
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+async def test_edits_and_overwrites_keep_the_files_line_endings(tmp_path, newline):
+    f = tmp_path / "a.txt"
+    f.write_bytes(newline.join(["one", "two", "three", ""]).encode())
+
+    edit = {"path": "a.txt", "old_string": "one\ntwo", "new_string": "1\n2"}
+    await execute_local_tool("editFile", edit, Mode.BUILD, cwd=tmp_path)
+    assert f.read_bytes() == newline.join(["1", "2", "three", ""]).encode()
+
+    await execute_local_tool("writeFile", {"path": "a.txt", "content": "x\ny\n"}, Mode.BUILD, cwd=tmp_path)
+    assert f.read_bytes() == newline.join(["x", "y", ""]).encode()
+
+
+async def test_edit_leaves_other_lines_alone_when_endings_are_mixed(tmp_path):
+    f = tmp_path / "mixed.txt"
+    f.write_bytes(b"a\nb\r\nc\n")
+    await execute_local_tool("editFile", {"path": "mixed.txt", "old_string": "c", "new_string": "C"}, Mode.BUILD, cwd=tmp_path)
+    assert f.read_bytes() == b"a\nb\r\nC\n"
+
+
+async def test_long_file_can_be_read_to_the_end_in_pieces(tmp_path):
+    text = "".join(f"line {n}\n" for n in range(1, 3001))
+    (tmp_path / "long.txt").write_text(text, encoding="utf-8")
+
+    pieces, offset = [], 1
+    while offset:
+        res = await execute_local_tool("readFile", {"path": "long.txt", "offset": offset}, Mode.PLAN, cwd=tmp_path)
+        assert len(res["content"]) <= MAX_FILE_SIZE
+        pieces.append(res["content"])
+        offset = res.get("nextOffset")
+    assert len(pieces) > 1 and "".join(pieces) == text
+
+    res = await execute_local_tool("readFile", {"path": "long.txt", "offset": 10, "limit": 2}, Mode.PLAN, cwd=tmp_path)
+    assert res["content"] == "line 10\nline 11\n" and res["nextOffset"] == 12
+
+    with pytest.raises(ValueError, match="past the end"):
+        await execute_local_tool("readFile", {"path": "long.txt", "offset": 3001}, Mode.PLAN, cwd=tmp_path)
+
+
+async def test_empty_file_and_overlong_line_can_be_read(tmp_path):
+    (tmp_path / "empty.txt").touch()
+    assert await execute_local_tool("readFile", {"path": "empty.txt"}, Mode.PLAN, cwd=tmp_path) == {"content": ""}
+
+    (tmp_path / "min.js").write_text("x" * (MAX_FILE_SIZE + 1) + "\nend\n", encoding="utf-8")
+    res = await execute_local_tool("readFile", {"path": "min.js"}, Mode.PLAN, cwd=tmp_path)
+    assert res["nextOffset"] == 2 and "too long" in res["message"]
+
+
+@pytest.mark.parametrize("name", [".env", ".ENV", ".env.local", "server.pem", "id_ed25519"])
+async def test_secret_files_are_not_read_or_searched(tmp_path, name):
+    (tmp_path / name).write_text("TOKEN=abc", encoding="utf-8")
+    for mode in Mode:
+        with pytest.raises(PermissionError, match="secrets"):
+            await execute_local_tool("readFile", {"path": name}, mode, cwd=tmp_path)
+    assert (await execute_local_tool("grep", {"pattern": "TOKEN"}, Mode.PLAN, cwd=tmp_path))["matches"] == []
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows file name aliases")
+@pytest.mark.parametrize("alias", [".env.", ".env::$DATA", ".env "])
+async def test_windows_aliases_do_not_expose_secret_files(tmp_path, alias):
+    (tmp_path / ".env").write_text("TOKEN=abc", encoding="utf-8")
+    with pytest.raises((PermissionError, OSError)):
+        await execute_local_tool("readFile", {"path": alias}, Mode.PLAN, cwd=tmp_path)
+
+
+async def test_example_env_file_can_be_read(tmp_path):
+    (tmp_path / ".env.example").write_text("TOKEN=", encoding="utf-8")
+    assert (await execute_local_tool("readFile", {"path": ".env.example"}, Mode.PLAN, cwd=tmp_path))["content"] == "TOKEN="

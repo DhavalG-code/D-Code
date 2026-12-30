@@ -128,7 +128,7 @@ Fix the failing test in @calc.py
 
 | Tool | PLAN | BUILD | What it does |
 |---|:-:|:-:|---|
-| `readFile` | ✓ | ✓ | Read a file (first 10,000 characters) |
+| `readFile` | ✓ | ✓ | Read a file, up to 10,000 characters at a time |
 | `listDirectory` | ✓ | ✓ | List a folder |
 | `glob` | ✓ | ✓ | Find files by name |
 | `grep` | ✓ | ✓ | Search file contents |
@@ -200,7 +200,7 @@ sequenceDiagram
     Note over API: Saves the turn
 ```
 
-Each model call is billed as it finishes. A turn is saved once no tool calls are waiting, so a stopped or failed turn is not remembered.
+Each model call is billed as it finishes. A turn is saved once no tool calls are waiting. If you stop a turn or it fails, the client saves what was done so far, so the model still knows about it.
 
 ```text
 decode/
@@ -225,6 +225,7 @@ Interactive docs are at `http://localhost:3000/docs` while the server is running
 |---|---|
 | `POST /chat` | Send messages and stream the reply as server-sent events |
 | `GET /sessions`, `POST /sessions`, `GET /sessions/{id}` | List, create and read sessions |
+| `POST /sessions/{id}/messages` | Save a turn that was stopped or failed |
 | `GET /billing/balance` | Credit balance |
 | `/auth/oauth/authorize`, `/auth/oauth/token` | Sign-in with OAuth and PKCE |
 
@@ -236,6 +237,7 @@ Chat, session and balance requests need a bearer token. Creating a session or ch
 
 - File tools can't leave the project folder. Shell commands can.
 - File contents the agent reads are sent to the model provider you chose.
+- `readFile` and `grep` refuse files that usually hold secrets, such as `.env` and private keys. Shell commands in BUILD mode can still read them.
 - API keys stay on the server and are never sent to the client.
 - Users can only see their own sessions.
 

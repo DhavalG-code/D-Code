@@ -28,6 +28,8 @@ def to_litellm_messages(
             continue
 
         tool_parts = [p for p in msg.parts if isinstance(p, ToolPart)]
+        if not text.strip():
+            text = ""  # Claude rejects blank text, which a stopped reply can leave behind
         if not text and not tool_parts:
             continue  # nothing a provider would accept (e.g. reasoning only)
         entry: dict[str, Any] = {"role": "assistant", "content": text or None}

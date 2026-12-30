@@ -14,11 +14,12 @@ from textual.reactive import reactive
 from textual.theme import Theme as TextualTheme
 from textual.widgets import Input, Static
 
+from decode.cli.approvals import ApprovalRequest, Decision
 from decode.cli.auth_store import clear_auth, get_auth
 from decode.cli.chat_client import ChatController, SessionApiClient
 from decode.cli.oauth import perform_login
 from decode.cli.tui.commands import COMMANDS, filter_commands
-from decode.cli.tui.dialogs import PickerDialog
+from decode.cli.tui.dialogs import PickerDialog, ApprovalDialog
 from decode.cli.tui.keyboard import KeyboardLayerStack
 from decode.cli.tui.mentions import find_active_mention, get_mention_candidates
 from decode.cli.tui.themes import DEFAULT_THEME, THEMES, Theme, find_theme
@@ -115,9 +116,9 @@ class DecodeApp(App):
         self._refresh_status()
         self._prompt.focus()
 
-    def on_unmount(self) -> None:
+    async def on_unmount(self) -> None:
         if self.controller:
-            self.controller.abort()
+            await self.controller.close()
 
     def _clear_prompt(self) -> bool:
         if not self._prompt.value:
@@ -253,6 +254,28 @@ class DecodeApp(App):
         self.keys.push("dialog", close)
         self.push_screen(dialog, done)
 
+    async def _ask_approval(self, request: ApprovalRequest) -> Decision:
+        answer: asyncio.Future[Decision] = asyncio.get_running_loop().create_future()
+        dialog = ApprovalDialog(request)
+
+        def deny() -> bool:
+            dialog.dismiss(Decision.DENY)
+            return True
+
+        def done(decision: Decision | None) -> None:
+            self.keys.pop("approval")
+            if not answer.done():
+                answer.set_result(decision or Decision.DENY)
+
+        self._close_popup()
+        self.keys.push("approval", deny)
+        self.push_screen(dialog, done)
+        try:
+            return await answer
+        except asyncio.CancelledError:
+            if dialog.is_active:
+                dialog.dismiss(Decision.DENY)
+            raise
     def _set_model(self, model_id: str) -> None:
         self.model_id = model_id
 
@@ -282,6 +305,7 @@ class DecodeApp(App):
             initial_messages=[ChatMessage.model_validate(m) for m in session.get("messages", [])],
             get_token=self._read_token, on_unauthorized=clear_auth,
             on_update=self._render_messages, cwd=self.cwd,
+            ask=self._ask_approval
         )
         self._render_messages()
 
@@ -375,6 +399,8 @@ class DecodeApp(App):
 
     async def _load_session(self, session_id: str) -> None:
         try:
+            if self.controller and self.controller.session_id == session_id:
+                await self.controller.close()  # save a running turn before reloading it
             self._open_session(await self.api.get_session(session_id))
         except Exception as exc:
             self._notify_error(exc)

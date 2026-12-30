@@ -104,3 +104,8 @@ def test_thinking_from_earlier_turns_is_not_replayed():
     assistants = [m for m in out if m["role"] == "assistant"]
     assert "thinking_blocks" not in assistants[0]
     assert assistants[1]["thinking_blocks"] == [{"type": "thinking", "thinking": "", "signature": "SIG2"}]
+
+
+def test_blank_reply_from_a_stopped_turn_is_not_sent():
+    out = llm.to_litellm_messages("s", [ChatMessage(id="a", role="assistant", parts=[TextPart(text="\n\n")])])
+    assert [m["role"] for m in out] == ["system"]
