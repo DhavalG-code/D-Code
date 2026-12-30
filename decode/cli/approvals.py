@@ -38,3 +38,34 @@ def approval_key(tool_name: str, raw_input: dict[str, Any]) -> tuple[str, ...]:
     if tool_name == "bash":
         return (tool_name, raw_input["command"])
     return (tool_name,)
+
+Ask = Callable[[ApprovalRequest], Awaitable[Decision]]
+
+
+class ApprovalGate:
+    def __init__(self, ask: Ask) -> None:
+        self._ask = ask
+        self._always: set[tuple[str, ...]] = set()
+        self._lock = asyncio.Lock()
+
+    async def run(
+        self,
+        tool_name: str,
+        raw_input: dict[str, Any],
+        execute: Callable[[], Awaitable[Any]],
+        cwd: Path | None = None,
+    ) -> Any:
+        if tool_name not in MUTATING_TOOLS:
+            return await execute()
+
+        # Held while the tool runs too, so the next preview is built from up-to-date files.
+        async with self._lock:
+            request = build_request(tool_name, raw_input, cwd)
+            key = approval_key(tool_name, raw_input)
+            if key not in self._always:
+                decision = await self._ask(request)
+                if decision == Decision.DENY:
+                    raise ApprovalDenied("The user denied this. Ask them what to do instead of trying another way.")
+                if decision == Decision.ALWAYS:
+                    self._always.add(key)
+            return await execute()

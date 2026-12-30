@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, Literal
 import httpx
 
+from decode.cli.approvals import ApprovalGate, Ask
 from decode.cli.local_tools import execute_local_tool
 from decode.shared.schemas import ChatMessage, MessageMetadata, Mode, TextPart, ToolPart
 from decode.shared.stream import apply_stream_event
