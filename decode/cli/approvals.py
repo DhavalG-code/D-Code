@@ -39,6 +39,29 @@ def approval_key(tool_name: str, raw_input: dict[str, Any]) -> tuple[str, ...]:
         return (tool_name, raw_input["command"])
     return (tool_name,)
 
+
+def build_request(tool_name: str, raw_input: dict[str, Any], cwd: Path | None = None) -> ApprovalRequest:
+    if tool_name == "bash":
+        args = BashInput.model_validate(raw_input)
+        title = f"Run command: {args.description}" if args.description else "Run command"
+        return ApprovalRequest(title=title, preview=args.command)
+
+    if tool_name == "writeFile":
+        args = WriteFileInput.model_validate(raw_input)
+        _, target = resolve_inside_cwd(args.path, cwd)
+        old = read_raw(target) if target.exists() else ""
+        return ApprovalRequest(title=f"Write {args.path}", preview=make_diff(args.path, old, args.content))
+
+    if tool_name == "editFile":
+        args = EditFileInput.model_validate(raw_input)
+        _, target = resolve_inside_cwd(args.path, cwd)
+        old = read_raw(target)
+        new = apply_edit(old, args.old_string, args.new_string)
+        return ApprovalRequest(title=f"Edit {args.path}", preview=make_diff(args.path, old, new))
+
+    raise ValueError(f"Unknown mutating tool: {tool_name}")
+
+
 Ask = Callable[[ApprovalRequest], Awaitable[Decision]]
 
 

@@ -305,7 +305,7 @@ class DecodeApp(App):
             initial_messages=[ChatMessage.model_validate(m) for m in session.get("messages", [])],
             get_token=self._read_token, on_unauthorized=clear_auth,
             on_update=self._render_messages, cwd=self.cwd,
-            ask=self._ask_approval
+            ask=self._ask_approval,
         )
         self._render_messages()
 
