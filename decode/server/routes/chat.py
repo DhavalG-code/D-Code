@@ -29,24 +29,19 @@ class ChatSubmitRequest(BaseModel):
     model: str
 
 
-def merge_messages(
-    previous: list[ChatMessage],
-    incoming: list[ChatMessage],
-    mode: Mode,
-    model: str,
-) -> list[ChatMessage]:
-    merged = list(previous)
-    idx_by_id = {m.id: i for i, m in enumerate(merged)}
-    for msg in incoming:
-        stamped = msg.model_copy(
-            update={"metadata": msg.metadata.model_copy(update={"mode": mode, "model": model})}
-        )
-        if stamped.id in idx_by_id:
-            merged[idx_by_id[stamped.id]] = stamped
-        else:
-            idx_by_id[stamped.id] = len(merged)
-            merged.append(stamped)
-    return merged
+def merge_messages(previous: list[ChatMessage], incoming: list[ChatMessage]) -> list[ChatMessage]:
+    """Append new messages, replacing any that were already saved under the same id."""
+    by_id = {m.id: m for m in previous}
+    by_id.update((m.id, m) for m in incoming)
+    return list(by_id.values())
+
+
+def fill_metadata(message: ChatMessage, mode: Mode, model: str) -> ChatMessage:
+    # An earlier unsaved turn can arrive with this one, so keep a mode and model that are already set.
+    meta = message.metadata
+    return message.model_copy(
+        update={"metadata": meta.model_copy(update={"mode": meta.mode or mode, "model": meta.model or model})}
+    )
 
 
 def has_pending_tool_calls(message: ChatMessage) -> bool:
@@ -97,7 +92,7 @@ async def submit_chat(
         raise HTTPException(status_code=404, detail="Session not found")
 
     previous = [ChatMessage.model_validate(m) for m in (record.messages or [])]
-    merged = merge_messages(previous, body.messages, body.mode, body.model)
+    merged = merge_messages(previous, [fill_metadata(m, body.mode, body.model) for m in body.messages])
     system_prompt = build_system_prompt(body.mode)
 
     async def event_stream():

@@ -10,6 +10,8 @@ class Mode(str, Enum):
 
 class ReadFileInput(BaseModel):
     path: str = Field(description="Relative path to the file to read")
+    offset: int = Field(default=1, ge=1, description="Line number to start reading from (first line is 1)")
+    limit: int | None = Field(default=None, ge=1, description="Maximum number of lines to read")
 
 
 class ListDirectoryInput(BaseModel):
@@ -63,7 +65,10 @@ class ToolSpec(BaseModel):
 READ_ONLY_TOOLS: dict[str, ToolSpec] = {
     "readFile": ToolSpec(
         name="readFile",
-        description="Read a file from the current project directory.",
+        description=(
+            "Read a file from the current project directory. Long files are cut short: "
+            "if the result has nextOffset, call again with that offset to read on."
+        ),
         input_model=ReadFileInput,
     ),
     "listDirectory": ToolSpec(

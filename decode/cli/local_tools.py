@@ -18,6 +18,12 @@ MAX_MATCHES = 50
 MAX_OUTPUT = 20_000
 DEFAULT_TIMEOUT_MS = 30_000
 IGNORED_DIRS = {".git", "node_modules", ".venv", "__pycache__", ".pytest_cache"}
+# Whatever a tool returns is sent to the model provider, so these are never read.
+SECRET_FILES = (
+    ".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "id_rsa", "id_ecdsa", "id_ed25519",
+    ".netrc", ".npmrc", ".pypirc", ".git-credentials", "credentials.json",
+)
+SAFE_ENV_FILES = {".env.example", ".env.sample", ".env.template"}
 
 def resolve_inside_cwd(path: str, cwd: Path | None = None) -> tuple[Path, Path]:
     root = (cwd or Path.cwd()).resolve()
@@ -32,6 +38,62 @@ def truncate(value: str, limit: int) -> str:
         return value
     return f"{value[:limit]}\n... (truncated, {len(value)} total chars)"
 
+
+def is_secret_file(path: Path) -> bool:
+    name = path.name.lower()
+    return name not in SAFE_ENV_FILES and any(fnmatch.fnmatch(name, pattern) for pattern in SECRET_FILES)
+
+
+def read_raw(path: Path) -> str:
+    """Read text without converting line endings (read_text turns every \\r\\n into \\n)."""
+    with path.open(encoding="utf-8", newline="") as f:
+        return f.read()
+
+
+def with_newlines_of(existing: str, text: str) -> str:
+    """Give `text` the same line endings as `existing`."""
+    text = text.replace("\r\n", "\n")
+    return text.replace("\n", "\r\n") if "\r\n" in existing else text
+
+
+def read_lines(content: str, offset: int, limit: int | None) -> dict[str, Any]:
+    """Return whole lines from `offset` until `limit` lines or MAX_FILE_SIZE characters."""
+    lines = content.splitlines(keepends=True)  # same line numbers as grep
+    if offset > max(1, len(lines)):
+        raise ValueError(f"offset {offset} is past the end of the file ({len(lines)} lines)")
+    wanted = lines[offset - 1 :][:limit]
+
+    taken: list[str] = []
+    size = 0
+    for line in wanted:
+        if size + len(line) > MAX_FILE_SIZE:
+            break
+        taken.append(line)
+        size += len(line)
+
+    result: dict[str, Any] = {}
+    if wanted and not taken:  # one huge line, e.g. minified code
+        taken = [wanted[0][:MAX_FILE_SIZE]]
+        result = {"truncated": True, "message": f"Line {offset} is too long and was cut"}
+    result["content"] = "".join(taken)
+
+    next_offset = offset + len(taken)
+    if next_offset <= len(lines):
+        result.update(truncated=True, nextOffset=next_offset, totalLines=len(lines))
+    return result
+
+
+def apply_edit(content: str, old_string: str, new_string: str) -> str:
+    """Replace the only place old_string appears, or raise if there isn't exactly one."""
+    # The model only ever sees \n, so let each \n in old_string match \r\n as well.
+    old_lines = old_string.replace("\r\n", "\n").split("\n")
+    found = list(re.finditer("\r?\n".join(re.escape(line) for line in old_lines), content))
+    if not found:
+        raise ValueError("old_string not found in file")
+    if len(found) > 1:
+        raise ValueError(f"old_string is ambiguous; found {len(found)} matches")
+    start, end = found[0].span()
+    return content[:start] + with_newlines_of(content, new_string) + content[end:]
 
 def _should_skip(rel_parts: tuple[str, ...]) -> bool:
     return any(part in IGNORED_DIRS or part.startswith(".") for part in rel_parts)
@@ -66,10 +128,9 @@ async def execute_local_tool(
     if tool_name == "readFile":
         args = ReadFileInput.model_validate(raw_input)
         _, resolved = resolve_inside_cwd(args.path, cwd)
-        content = resolved.read_text(encoding="utf-8")
-        if len(content) > MAX_FILE_SIZE:
-            return {"content": content[:MAX_FILE_SIZE], "truncated": True, "totalLength": len(content)}
-        return {"content": content}
+        if is_secret_file(resolved):
+            raise PermissionError(f"{resolved.name} may contain secrets, so it can't be read")
+        return read_lines(resolved.read_text(encoding="utf-8"), args.offset, args.limit)
 
     if tool_name == "listDirectory":
         args = ListDirectoryInput.model_validate(raw_input)
@@ -111,7 +172,7 @@ async def execute_local_tool(
             if not fp.is_file():
                 continue
             rel = fp.relative_to(root)
-            if _should_skip(rel.parts):
+            if _should_skip(rel.parts) or is_secret_file(fp.resolve()):
                 continue
             if args.include and not fnmatch.fnmatch(fp.name, args.include):
                 continue
@@ -132,23 +193,21 @@ async def execute_local_tool(
         args = WriteFileInput.model_validate(raw_input)
         root, resolved = resolve_inside_cwd(args.path, cwd)
         resolved.parent.mkdir(parents=True, exist_ok=True)
-        resolved.write_text(args.content, encoding="utf-8")
+        content = args.content
+        if resolved.exists():
+            content = with_newlines_of(resolved.read_bytes().decode("utf-8", errors="ignore"), content)
+        resolved.write_text(content, encoding="utf-8", newline="")
         return {
             "success": True,
             "path": resolved.relative_to(root).as_posix(),
-            "bytesWritten": len(args.content.encode("utf-8")),
+            "bytesWritten": len(content.encode("utf-8")),
         }
 
     if tool_name == "editFile":
         args = EditFileInput.model_validate(raw_input)
         root, resolved = resolve_inside_cwd(args.path, cwd)
-        content = resolved.read_text(encoding="utf-8")
-        occurrences = content.count(args.old_string)
-        if occurrences == 0:
-            raise ValueError("old_string not found in file")
-        if occurrences > 1:
-            raise ValueError(f"old_string is ambiguous; found {occurrences} matches")
-        resolved.write_text(content.replace(args.old_string, args.new_string, 1), encoding="utf-8")
+        content = apply_edit(read_raw(resolved), args.old_string, args.new_string)
+        resolved.write_text(content, encoding="utf-8", newline="")
         return {"success": True, "path": resolved.relative_to(root).as_posix()}        
 
     if tool_name == "bash":

@@ -115,9 +115,9 @@ class DecodeApp(App):
         self._refresh_status()
         self._prompt.focus()
 
-    def on_unmount(self) -> None:
+    async def on_unmount(self) -> None:
         if self.controller:
-            self.controller.abort()
+            await self.controller.close()
 
     def _clear_prompt(self) -> bool:
         if not self._prompt.value:
@@ -375,6 +375,8 @@ class DecodeApp(App):
 
     async def _load_session(self, session_id: str) -> None:
         try:
+            if self.controller and self.controller.session_id == session_id:
+                await self.controller.close()  # save a running turn before reloading it
             self._open_session(await self.api.get_session(session_id))
         except Exception as exc:
             self._notify_error(exc)

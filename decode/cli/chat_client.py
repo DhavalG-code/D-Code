@@ -119,14 +119,24 @@ class ChatController:
         self._cwd = cwd
         self._external_client = http_client
         self._current_task: asyncio.Task[None] | None = None
+        self._saving_task: asyncio.Task[None] | None = None
+        self._saved_count = len(self.messages)  # messages the server already has
 
     def _headers(self) -> dict[str, str]:
         token = self._get_token()
         return {"Authorization": f"Bearer {token}"} if token else {}
 
     def abort(self) -> None:
-        if self._current_task and not self._current_task.done():
-            self._current_task.cancel()
+        task = self._current_task
+        # A turn that is already saving has stopped; cancelling it again would lose the save.
+        if task and not task.done() and task is not self._saving_task:
+            task.cancel()
+
+    async def close(self, timeout: float = 3.0) -> None:
+        """Stop the current turn and give it a moment to be saved."""
+        self.abort()
+        if self._current_task:
+            await asyncio.wait({self._current_task}, timeout=timeout)
 
     def submit(self, *, user_text: str, mode: Mode, model: str) -> asyncio.Task[None]:
         previous = self._current_task
@@ -201,6 +211,25 @@ class ChatController:
                 part.state = "output-error"
                 part.error_text = "Cancelled"
 
+    async def _save_interrupted_turn(self, client: httpx.AsyncClient) -> None:
+        """Tell the server about a turn that didn't finish, so the model remembers it."""
+        end = len(self.messages)
+        unsaved = self.messages[self._saved_count : end]
+        if not unsaved:
+            return
+        self._saving_task = asyncio.current_task()
+        try:
+            response = await client.post(
+                f"{self.api_url}/sessions/{self.session_id}/messages",
+                json={"messages": [m.model_dump(mode="json") for m in unsaved]},
+                headers=self._headers(),
+                timeout=10.0,
+            )
+        except httpx.HTTPError:
+            return  # still unsaved, so it is sent along with the next prompt
+        if response.is_success:
+            self._saved_count = max(self._saved_count, end)
+
     async def _run_turn(
         self, user_text: str, mode: Mode, model: str, previous: asyncio.Task[None] | None = None
     ) -> None:
@@ -215,20 +244,19 @@ class ChatController:
             metadata=MessageMetadata(mode=mode, model=model),
         )
         self.messages.append(user_msg)
-        unsaved_turn: list[ChatMessage] = [user_msg]
         self._on_update()
 
         own = self._external_client is None
         client = self._external_client or httpx.AsyncClient(timeout=httpx.Timeout(10.0, read=255.0, write=30.0, pool=10.0))
         try:
             for _ in range(MAX_TOOL_ROUNDS):
-                assistant_msg = await self._stream_once(client, unsaved_turn, mode, model)
-                unsaved_turn.append(assistant_msg)
+                assistant_msg = await self._stream_once(client, self.messages[self._saved_count :], mode, model)
                 pending = [
                     p for p in assistant_msg.parts
                     if isinstance(p, ToolPart) and p.state not in ("output-available", "output-error")
                 ]
                 if not pending:
+                    self._saved_count = len(self.messages)  # the server saves finished turns itself
                     return
                 await asyncio.gather(*(self._execute_tool_part(tp, mode) for tp in pending))
             self.error = f"Reached maximum tool execution rounds ({MAX_TOOL_ROUNDS})."
@@ -241,5 +269,8 @@ class ChatController:
         finally:
             self.status = "idle"
             self._on_update()
-            if own:
-                await client.aclose()
+            try:
+                await self._save_interrupted_turn(client)
+            finally:
+                if own:
+                    await client.aclose()
