@@ -108,7 +108,12 @@ class ChatController:
         on_update: Callable[[], None] = lambda: None,
         cwd: Path | None = None,
         http_client: httpx.AsyncClient | None = None,
+        ask: Ask | None = None,
     ) -> None:
+        self._gate = ApprovalGate(ask) if ask else None
+        self.api_url = api_url.rstrip("/")
+        self.session_id = session_id
+        self.messages: list[ChatMessage] = list(initial_messages)
         self.api_url = api_url.rstrip("/")
         self.session_id = session_id
         self.messages: list[ChatMessage] = list(initial_messages)
@@ -191,8 +196,14 @@ class ChatController:
         return assistant_msg
 
     async def _execute_tool_part(self, part: ToolPart, mode: Mode) -> None:
+        async def execute() -> Any:
+            return await execute_local_tool(part.tool_name, part.input, mode, cwd=self._cwd)
+
         try:
-            part.output = await execute_local_tool(part.tool_name, part.input, mode, cwd=self._cwd)
+            if self._gate and mode == Mode.BUILD:
+                part.output = await self._gate.run(part.tool_name, part.input, execute, self._cwd)
+            else:
+                part.output = await execute()
             part.state = "output-available"
         except Exception as exc:
             part.error_text = str(exc)
